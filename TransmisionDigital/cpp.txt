@@ -1,0 +1,330 @@
+/******************************************
+*************  ESP-32 EMISOR  *************
+
+PROYECTO FINAL TRANSMISIÓN DIGITAL
+INGENIERÍA EN TELECOMUNICACIONES 
+UNIVERSIDAD DISTRITAL FRANCISCO JOSÉ DE CALDAS
+
+AUTORES 
+
+*   JHONATTAN GONZÁLEZ
+*   LEIDER ALFONSO
+*   MICHAEL COY
+
+*******************************************
+
+EL SIGUIENTE ARCHIVO CONTIENE LO SIGUIENTE
+- Lectura de datos del micrófono y serial
+- ADC de 8 bits
+- Modulación FDM de los datos
+- DAC salida a la antena emisora
+- Posible salida Serial 2 para visualizar
+datos en computador
+
+********************************************
+*******************************************/
+
+#include <Arduino.h>
+#include <driver/adc.h>
+#include <driver/dac.h>
+
+
+
+/// PINES
+//#define PIN     2
+#define MicPin  15
+#define RXD2 16
+#define TXD2 17
+#define DacOut 25
+
+float adc=0;
+int valor=0;
+
+
+//unsigned long lastTime=0, sampleTime=0.083; // Muestreo a 12 KSps
+
+
+int asciiValue = 0; // valor de Serial
+int datamultiplex[24576]; // Paquete completo
+
+// Multiplexacion
+//int conteo =0;
+//int o=8;
+int adr=0;
+int binadr=0;
+
+
+bool flagMultiAsc=false;
+//bool flagMultiAdc=false;
+//bool flagSend=false;
+bool AdcRead=false;
+
+
+
+// MODULACION
+int qam=0;
+int bitQAM[4];
+bool coseno=false;
+int A=1;
+int Q=0;
+
+
+
+
+
+/// FUNCIONES
+void multiplexSignals();
+void generarSenoidal(float frecuencia);
+//void imprimirBytes(int valor);
+void lecturadata();
+void send(bool flag);
+void binarioAscci();
+void binarioADC();
+void waitdata();
+
+
+/// SETUP LOOP
+
+void setup() {// Comienzo
+  vTaskDelay(2000 / portTICK_PERIOD_MS);
+  Serial.begin(9600);
+  Serial2.begin(9600, SERIAL_8N1, RXD2, TXD2);
+  analogReadResolution(12);
+  //pinMode(DacOut, OUTPUT);
+  dac_output_enable(DAC_CHANNEL_1);
+  waitdata();
+}
+
+void loop() {
+  
+  
+
+  lecturadata();
+  
+  multiplexSignals();
+  
+  delayMicroseconds(80);
+  
+  
+}
+
+
+void waitdata(){
+  delay(5000);
+}
+
+
+
+
+void generarSenoidal(float f) { // se calcula una onda senoidal con 13 veces mas muestreos para uqe nos de una onda de 1 KHz
+  if(coseno){
+    for (int deg=0;deg<360;deg++){ 
+      int dats=128+A*(cos(deg*PI*f/180));
+      //dacWrite(DacOut, dats);
+      dac_output_voltage(DAC_CHANNEL_1, dats);
+    }
+  }
+  else{
+    for (int deg=0;deg<360;deg++){ 
+      int dats=128+A*(sin(deg*PI*f/180));
+      //dacWrite(DacOut, dats);
+      dac_output_voltage(DAC_CHANNEL_1, dats);
+    }
+  }
+}
+
+
+
+
+
+void lecturadata(){
+  if (Serial2.available()) { // Lectura Caracter serial
+    char receivedChar = Serial2.read();  // Leer el carácter del puerto serial
+    asciiValue = int(receivedChar); // Convertir el carácter a su valor ASCII
+    //Serial2.println(asciiValue);
+    //flagMulti=true;
+    //flagMultiAsc = true;
+    //Serial.println(asciiValue);
+  }
+  adc = analogRead(MicPin); // Lectura de ADC con sample time de 12 KSps
+  //if(adc>0.0) {flagMultiAdc=true;} // si hay más de 12 mV activa el envío de datos
+  //else        {flagMultiAdc=false;}
+  valor=adc/16; // 12 bits redondeados a 8 bits
+  //Serial.println(valor);
+//  if(millis()-lastTime > sampleTime){
+//      lastTime = millis();   
+//      Serial.println(valor);
+//  }
+}
+
+
+// Inicio conteo = 0   o = 0
+void multiplexSignals(){
+  //if(conteo==0 && flagMulti){ // Asignación de bits de sincronizacion
+  //if((flagMultiAdc||flagMultiAsc) && !AdcRead){ // Asignación de bits de sincronizacion 
+  //if((flagMultiAdc||flagMultiAsc) && !AdcRead){ // Asignación de bits de sincronizacion 
+    
+  //}
+  ///else if(conteo==0 && !flagMulti){ // Asignación de 0 bits de sincronizacion inicial y final
+  //else if(!AdcRead){ // Asignación de 0 bits de sincronizacion 
+  //  for (int z=0 ; z<8 ; z++){
+  //    datamultiplex[z]=0;
+  //  }
+  //}
+  
+  if(!AdcRead){
+    bool bit=1;
+    for (int z=0 ; z<8 ; z++){
+      datamultiplex[z]=bit;
+      bit = !bit;
+    }
+    flagMultiAsc=true;
+    //binarioAscci();//ensanchamiento de 3 bits
+  }
+  //if(flagMultiAdc){
+  if(flagMultiAsc){
+    binarioAscci();
+  }
+    
+  binarioADC(); //asignacion de 14 bits invertidos
+  //}
+  
+}
+
+
+void send(bool flag){
+  int amp=42;
+    for (int i=0;i<24576;i++){
+      
+      Serial.print(datamultiplex[i]); 
+      
+      //Serial2.print(datamultiplex[i]); 
+
+      qam++;
+      bitQAM[qam]=datamultiplex[i];
+      if(qam==3){
+        if(bitQAM[0]==bitQAM[0]){
+          if(bitQAM[0]==1){
+            A=A*-1;
+          }
+          else{
+            A=A*1;
+          }
+          coseno=true;
+
+          if(bitQAM[1]==1 && bitQAM[3]==0){
+            Q=22;
+            A=amp*2;
+          }
+          if(bitQAM[1]==1 && bitQAM[3]==1){
+            Q=45;
+            A=amp*1;
+          }
+          if(bitQAM[1]==0 && bitQAM[3]==0){
+            Q=45;
+            A=amp*3;
+          }
+          if(bitQAM[1]==0 && bitQAM[3]==1){
+            Q=68;
+            A=amp*2;
+          }
+        }
+        else {
+          if(bitQAM[0]==0){
+            A=A*-1;
+          }
+          else{
+            A=A*1;
+          }
+          coseno=false;
+          if(bitQAM[1]==1 && bitQAM[3]==0){
+            Q=68;
+            A=amp*2;
+          }
+          if(bitQAM[1]==1 && bitQAM[3]==1){
+            Q=45;
+            A=amp*1;
+          }
+          if(bitQAM[1]==0 && bitQAM[3]==0){
+            Q=45;
+            A=amp*3;
+          }
+          if(bitQAM[1]==0 && bitQAM[3]==1){
+            Q=22;
+            A=amp*2;
+          }
+        }
+        generarSenoidal(10);
+        qam=0;
+      }
+    }
+    Serial.println();
+    
+    waitdata();
+    //Serial2.println();
+}
+
+void binarioAscci(){
+    //Serial.println(asciiValue);
+  // arreglo de 3 bytes
+    int calcresiduo = 0;
+    int div = asciiValue;
+
+    int byte=(binadr*8) + 8;
+    
+
+    int asc=0;
+    for (int x=7 ;x > -1;x--){
+      calcresiduo = div % 2;
+      div = div/2;
+      //00110001
+      
+      datamultiplex[x+byte]=calcresiduo;
+      //datamultiplex[x]=0;
+      //Serial.println(calcresiduo);
+      ///if(calcresiduo==0){ // interpretamos 0 como 110
+      ///  datamultiplex[x+(24-asc)]=0;
+      ///  datamultiplex[x+(23-asc)]=1;
+      ///  datamultiplex[x+(22-asc)]=1;
+      ///}
+      ///else{               // interpretamos 1 como 001
+      ///  datamultiplex[x+(24-asc)]=1;
+      ///  datamultiplex[x+(23-asc)]=0;
+      ///  datamultiplex[x+(21-asc)]=0;
+      ///}
+      //asc=asc+2;
+    }
+    binadr++;
+    if(binadr==72){
+      flagMultiAsc=false;
+    }
+    asciiValue=0;
+}
+
+
+
+void binarioADC(){
+  AdcRead=true;
+  
+  int byte=(adr*8) + 576;
+  //total de 5120 bytes -> 5Kb
+  //if(adr==5117){adr=0; AdcRead=false;send(true);}
+
+  int calcresiduo=0;
+  int div=valor;
+  
+  
+  for (int x=7 ;x > -1;x--){
+    calcresiduo = div % 2;
+    div = div/2;
+    //data invertida
+    if(calcresiduo==0){
+      datamultiplex[byte+x]=1;
+    }
+    else{
+      datamultiplex[byte+x]=0;
+    }
+  }
+  adr++;
+  if(adr==3001){adr=0; AdcRead=false;send(true);}
+}
